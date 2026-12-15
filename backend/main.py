@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import database as db
 from .blob_storage import get_bytes as get_blob_bytes, put_bytes as put_blob_bytes
-from .config import DATABASE_URL, FRONTEND_DIR, INVOICE_DIR, IS_VERCEL, SAMPLES_DIR, UPLOAD_DIR
+from .config import DATABASE_URL, DEMO_MODE, FRONTEND_DIR, INVOICE_DIR, IS_VERCEL, SAMPLES_DIR, UPLOAD_DIR
 from .email_service import poll_imap_inbox, send_invoice_email
 from .extractor import extract_delivery_order
 from .models import (
@@ -71,10 +71,10 @@ def create_invoice_file(order: dict[str, Any], settings: dict[str, str]) -> tupl
 
 
 def require_serverless_ocr() -> None:
-    if IS_VERCEL and not os.getenv("OPENAI_API_KEY", "").strip():
+    if (IS_VERCEL or DEMO_MODE) and not os.getenv("OPENAI_API_KEY", "").strip():
         raise HTTPException(
             status_code=503,
-            detail="Set OPENAI_API_KEY in Vercel Environment Variables to enable OCR.",
+            detail="Set OPENAI_API_KEY in the hosting provider's Environment Variables to enable OCR.",
         )
 
 
@@ -89,11 +89,16 @@ def require_serverless_blob() -> None:
         )
 
 
+def block_demo_email() -> None:
+    if DEMO_MODE:
+        raise HTTPException(status_code=403, detail="Email sending is disabled in the public demo.")
+
+
 def extract_document(file_path: Path) -> dict[str, Any]:
     try:
         return extract_delivery_order(file_path)
     except RuntimeError as exc:
-        if IS_VERCEL:
+        if IS_VERCEL or DEMO_MODE:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         raise
 
@@ -104,10 +109,10 @@ def serve_dashboard() -> FileResponse:
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
+def health() -> dict[str, Any]:
     if IS_VERCEL and not DATABASE_URL:
         return {"status": "configuration_required", "detail": "Connect a Postgres database by setting DATABASE_URL."}
-    return {"status": "ok"}
+    return {"status": "ok", "demo_mode": DEMO_MODE}
 
 
 @app.get("/api/stats")
@@ -208,6 +213,8 @@ def update_order(order_id: int, payload: OrderUpdate) -> dict[str, Any]:
 
 @app.post("/api/orders/{order_id}/approve")
 def approve_order(order_id: int, req: ApproveRequest) -> dict[str, Any]:
+    if req.send_email:
+        block_demo_email()
     t0 = time.perf_counter()
     order = db.get_order(order_id)
     if not order:
@@ -256,6 +263,7 @@ def reject_order(order_id: int, req: RejectRequest) -> dict[str, Any]:
 
 @app.post("/api/orders/{order_id}/resend-email")
 def resend_email(order_id: int, req: ApproveRequest) -> dict[str, Any]:
+    block_demo_email()
     order = db.get_order(order_id)
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -340,6 +348,7 @@ def remove_order(order_id: int) -> dict[str, bool]:
 
 @app.post("/api/inbox/sync")
 def sync_inbox() -> dict[str, Any]:
+    block_demo_email()
     require_serverless_ocr()
     require_serverless_blob()
     settings = db.get_settings()
@@ -383,9 +392,19 @@ def remove_rate(item_id: int) -> dict[str, bool]:
 
 @app.get("/api/settings")
 def get_settings() -> dict[str, str]:
-    return db.get_settings()
+    return public_settings()
+
+
+def public_settings() -> dict[str, str]:
+    settings = db.get_settings()
+    settings["smtp_password"] = ""
+    settings["imap_password"] = ""
+    return settings
 
 
 @app.put("/api/settings")
 def save_settings(payload: SettingsUpdate) -> dict[str, str]:
-    return db.update_settings(payload.settings)
+    if DEMO_MODE:
+        raise HTTPException(status_code=403, detail="Settings are read-only in the public demo.")
+    db.update_settings(payload.settings)
+    return public_settings()

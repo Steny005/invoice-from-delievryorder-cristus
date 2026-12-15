@@ -205,6 +205,8 @@ def get_settings() -> dict[str, str]:
 def update_settings(updates: dict[str, str]) -> dict[str, str]:
     with get_conn() as conn:
         for k, v in updates.items():
+            if k in {"smtp_password", "imap_password"} and not str(v):
+                continue
             conn.execute(
                 "INSERT INTO settings (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value = excluded.value",

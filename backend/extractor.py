@@ -12,7 +12,7 @@ from typing import Any
 from PIL import Image, ImageOps
 
 from . import database as db
-from .config import IS_VERCEL
+from .config import DEMO_MODE, IS_VERCEL
 
 
 EXTRACTION_PROMPT = """You are an expert document data extraction system for Delivery Orders (DO) and Sales Orders (SO).
@@ -489,7 +489,7 @@ def extract_delivery_order(file_path: Path) -> dict[str, Any]:
         except Exception as exc:
             last_error = str(exc)
 
-    if IS_VERCEL and result is None:
+    if (IS_VERCEL or DEMO_MODE) and result is None:
         detail = last_error or "Vision OCR did not return an extraction."
         raise RuntimeError(f"Serverless Vision OCR failed: {detail[:200]}")
 

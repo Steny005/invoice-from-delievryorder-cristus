@@ -658,4 +658,11 @@ window.delCust = async (id) => { await api(`/api/customers/${id}`, { method: "DE
 window.delRate = async (id) => { await api(`/api/rate-card/${id}`, { method: "DELETE" }); loadDirectory(); };
 
 // Init
+api("/api/health").then((health) => {
+  if (health.demo_mode) {
+    $("btnOpenSettings").hidden = true;
+    $("btnSyncInbox").hidden = true;
+    $("btnSendMail").hidden = true;
+  }
+}).catch(() => {});
 loadSettings().then(refreshDashboard);
